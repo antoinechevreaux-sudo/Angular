@@ -115,7 +115,7 @@ class AnguloService : Service(), SensorEventListener {
         val stop = PendingIntent.getService(this, 2, Intent(this, AnguloService::class.java).setAction(ACT_STOP), PendingIntent.FLAG_IMMUTABLE)
         val txt = when {
             active && until > 0 -> "Midiendo ${min(45, abs(angle).roundToInt())}° · se apaga en ${max(0L, (until - SystemClock.elapsedRealtime() + 999) / 1000)} s"
-            active -> "Midiendo ${min(45, abs(angle).roundToInt())}° · silba o carraspea para parar"
+            active -> "Midiendo ${min(45, abs(angle).roundToInt())}° · se apaga sola 15 s después de los 25°"
             !micOk -> "Sin micrófono · usa «Poner a 0°»"
             else -> "Escuchando · silba o carraspea"
         }
@@ -154,8 +154,8 @@ class AnguloService : Service(), SensorEventListener {
     private fun onWhistle() {
         main.post {
             val now = SystemClock.elapsedRealtime()
-            if (active) { if (now - activeAt > 3000) deactivate() }
-            else if (now > quietUntil) activate()
+            // mientras mide, silbar o carraspear no la apaga (puedes seguir silbando); solo se apaga sola al acabar el ciclo
+            if (!active && now > quietUntil) activate()
         }
     }
     fun activate() {
