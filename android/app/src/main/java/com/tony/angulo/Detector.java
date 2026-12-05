@@ -5,9 +5,9 @@ package com.tony.angulo;
    Recibe audio con feed() y se evalúa cada 40 ms de audio. Sin dependencias de Android (se prueba en el PC). */
 public class Detector {
     public interface Listener { void onWhistle(long tMs); }
-    /** dos palmadas o chasquidos seguidos */
-    public interface ClapListener { void onClap(long tMs); }
-    public ClapListener clapListener;
+    /** carraspeo: «ejem-ejem» (3 o más golpes de garganta) */
+    public interface ThroatListener { void onThroat(long tMs); }
+    public ThroatListener throatListener;
 
     // ajustes (iguales que en index.html)
     // v2: reacciona en ~0,6 s (antes ~1,4 s) y acepta silbidos más suaves o con aire
@@ -35,62 +35,81 @@ public class Detector {
         for (int i = 0; i < N; i++) win[i] = 0.42 - 0.5 * Math.cos(2 * Math.PI * i / N) + 0.08 * Math.cos(4 * Math.PI * i / N);
     }
 
-    public void pause(boolean v) { if (paused != v) { paused = v; hn = 0; cn = 0; pend = -1; } }
+    public void pause(boolean v) { if (paused != v) { paused = v; hn = 0; sn = 0; } }
 
     /** muestras en [-1,1] */
     public void feed(float[] x, int n) {
         for (int i = 0; i < n; i++) {
-            clapSample(x[i]);
+            throatSample(x[i]);
             ring[pos] = x[i]; pos = (pos + 1) % N;
             if (++sinceFrame >= hop) { sinceFrame = 0; nowMs += 40; frame(); }
         }
     }
 
-    // ---------- palmadas / chasquidos ----------
-    // Un golpe seco: la energía aguda sube de golpe muy por encima del fondo y cae en menos de ~80 ms.
-    // Dos golpes separados 0,15-0,7 s, con silencio entre ellos y sin un tercero justo después = activar.
-    // Se filtra lo grave (motor, baches) quedándose con la diferencia entre muestras.
-    double cPrev = 0, cAcc = 0, bg = -70; int cCnt = 0; long cMs = 0;   // tiempo en ms de audio
-    int peakBlocks = -1; double peakDb = 0; long peakT = 0; boolean inHit = false;
-    final long[] hits = new long[8]; int cn = 0; long pend = -1; int loudBetween = 0, blocksBetween = 0;
-    double clapRise = 16, clapFloor = -52; long gapMin = 140, gapMax = 750, tailMs = 300;
-    public boolean lastClap = false;
-    void clapSample(double v) {
-        double d = v - cPrev; cPrev = v;
-        cAcc += d * d;
-        if (++cCnt < sr / 100) return;                 // bloques de 10 ms
-        double e = 10 * Math.log10(cAcc / cCnt + 1e-20); cAcc = 0; cCnt = 0; cMs += 10;
-        clapBlock(e);
+    // ---------- carraspeo («ejem-ejem») ----------
+    // Bloques de 10 ms con el motor filtrado (paso alto ~150 Hz).
+    // Golpe = la energía sube de golpe (>=10 dB en 30 ms, 15 dB sobre el fondo) y cae 13 dB bajo su pico en 80-450 ms.
+    // Serie = 3 o más golpes parecidos (fuerza y ritmo), cada uno 0,18-0,8 s después del anterior,
+    // con tranquilidad antes y después. La voz normal no cumple todo esto a la vez (probado con 10 min de voz real).
+    double hpA = 0, hpY = 0, hpX = 0, tAcc = 0, tbg = -70; int tCnt = 0, tt = 0;
+    final double[] th = new double[256]; int thn = 0;          // historial de bloques (circular)
+    boolean tIn = false; int tSt = 0, tDur = 0; double tPk = 0, tPre = 0;
+    final int[] sSt = new int[16], sDur = new int[16]; final double[] sPk = new double[16]; int sn = 0;
+    double tOn = 15, tRise = 10, tEnd = 13, tQuiet = 18, tPkR = 8, tIvR = 2.0, tDurR = 3.5;
+    int tMinD = 8, tMaxD = 45, tGapMin = 18, tGapMax = 80, tNeed = 3, tPreN = 30, tPost = 25;
+    public boolean lastThroat = false;
+    double hb(int back) { return th[((thn - 1 - back) % 256 + 256) % 256]; }
+    void throatSample(double v) {
+        if (hpA == 0) hpA = Math.exp(-2 * Math.PI * 150 / sr);
+        hpY = hpA * (hpY + v - hpX); hpX = v;
+        tAcc += hpY * hpY;
+        if (++tCnt < sr / 100) return;
+        double e = 10 * Math.log10(tAcc / tCnt + 1e-20); tAcc = 0; tCnt = 0;
+        throatBlock(e);
     }
-    void clapBlock(double e) {
-        lastClap = false;
-        if (inHit) {
-            peakBlocks++;
-            if (e > peakDb) peakDb = e;
-            if (e < bg + 8) {                          // se apagó: ¿fue corto?
-                inHit = false;
-                if (peakBlocks <= 8) hit(peakT); else { cn = 0; pend = -1; }
-            } else if (peakBlocks > 12) { inHit = false; cn = 0; pend = -1; }   // sonido largo: voz, claxon…
+    void throatBlock(double e) {
+        tt++; th[thn % 256] = e; thn++; lastThroat = false;
+        if (tIn) {
+            tDur++; if (e > tPk) tPk = e;
+            if (e < tPk - tEnd) {
+                tIn = false;
+                boolean ok = tDur >= tMinD && tDur <= tMaxD;
+                if (ok && sn == 0 && tPre > tPk - tQuiet) ok = false;      // el primero necesita tranquilidad antes
+                if (ok && sn < 16) { sSt[sn] = tSt; sDur[sn] = tDur; sPk[sn] = tPk; sn++; } else sn = 0;
+            } else if (tDur > tMaxD) { tIn = false; sn = 0; }            // sonido largo: voz, claxon…
             return;
         }
-        if (e > bg + clapRise && e > clapFloor) { inHit = true; peakBlocks = 0; peakDb = e; peakT = cMs; return; }
-        // fondo: sigue despacio al ruido (sube lento, baja rápido)
-        bg += (e > bg ? 0.01 : 0.08) * (e - bg);
-        if (cn > 0) { blocksBetween++; if (e > bg + 7) loudBetween++; }
-        if (pend >= 0 && cMs - pend > tailMs) {        // no hubo tercer golpe: son dos palmadas
-            pend = -1; cn = 0;
-            if (!paused && clapListener != null) { lastClap = true; clapListener.onClap(cMs); }
+        double prev = thn > 4 ? Math.min(hb(1), Math.min(hb(2), hb(3))) : e;
+        if (e > tbg + tOn && e - prev >= tRise) {
+            if (sn > 0 && tt - sSt[sn - 1] < tGapMin) sn = 0;
+            if (sn == 0) {
+                if (thn < tPreN + 4) return;
+                double m = -1e9; for (int k = 3; k < tPreN + 3; k++) m = Math.max(m, hb(k));
+                tPre = m;
+            }
+            tIn = true; tSt = tt; tDur = 0; tPk = e; return;
         }
-        if (cn > 0 && pend < 0 && cMs - hits[cn - 1] > gapMax) cn = 0;
-    }
-    void hit(long t) {
-        if (paused) { cn = 0; pend = -1; return; }
-        if (pend >= 0) { cn = 0; pend = -1; return; }  // tercer golpe: traqueteo, no palmadas
-        if (cn == 0) { hits[0] = t; cn = 1; loudBetween = 0; blocksBetween = 0; return; }
-        long gap = t - hits[cn - 1];
-        boolean quiet = blocksBetween == 0 || loudBetween <= blocksBetween * 0.25;
-        if (gap >= gapMin && gap <= gapMax && quiet) { hits[1] = t; cn = 2; pend = t; }
-        else { hits[0] = t; cn = 1; loudBetween = 0; blocksBetween = 0; }
+        if (e < tbg + tOn) tbg += (e > tbg ? 0.01 : 0.08) * (e - tbg);
+        if (sn == 0) return;
+        int lastEnd = sSt[sn - 1] + sDur[sn - 1];
+        boolean fin = tt - sSt[sn - 1] > tGapMax;
+        if (!fin && !(sn >= tNeed && tt - lastEnd >= tPost)) return;
+        double top = -1e9; for (int i = 0; i < sn; i++) top = Math.max(top, sPk[i]);
+        double after = -1e9; for (int k = 0; k < tPost; k++) after = Math.max(after, hb(k));
+        boolean quiet = after <= top - tQuiet;
+        if (!quiet && !fin) return;                                     // aún suena la cola: espera
+        // golpes muy flojos no cuentan
+        int n = 0; int[] st = new int[sn], du = new int[sn]; double[] pk = new double[sn];
+        for (int i = 0; i < sn; i++) if (sPk[i] >= top - 15) { st[n] = sSt[i]; du[n] = sDur[i]; pk[n] = sPk[i]; n++; }
+        sn = 0;
+        if (n < tNeed || !quiet) return;
+        int dMin = 999, dMax = 0; double pMin = 1e9, pMax = -1e9; int iMin = 999, iMax = 0;
+        for (int i = 0; i < n; i++) {
+            dMin = Math.min(dMin, du[i]); dMax = Math.max(dMax, du[i]); pMin = Math.min(pMin, pk[i]); pMax = Math.max(pMax, pk[i]);
+            if (i > 0) { int iv = st[i] - st[i - 1]; iMin = Math.min(iMin, iv); iMax = Math.max(iMax, iv); }
+        }
+        if (dMax > dMin * tDurR || pMax - pMin > tPkR || iMax > iMin * tIvR) return;
+        if (!paused && throatListener != null) { lastThroat = true; throatListener.onThroat(tt * 10L); }
     }
 
     void fft() {
