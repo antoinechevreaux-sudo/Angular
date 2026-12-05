@@ -19,7 +19,7 @@ import kotlin.math.*
    - Sensor de rotación: mide el giro del coche desde el momento del silbido.
    - Avisa a 25° y 45°; suena al empezar y al terminar.
    - Ciclo: sin límite de tiempo hasta pasar los 25°; desde ese aviso, 15 s más y se apaga solo.
-   - Se enciende con un silbido, con el botón «Ángulo» de los ajustes rápidos o bajando y subiendo el volumen. */
+   - Se enciende con un silbido o dos palmadas/chasquidos (también con el botón «Ángulo» o bajando y subiendo el volumen). */
 class AnguloService : Service(), SensorEventListener {
     companion object {
         const val CANAL = "angulo"
@@ -115,9 +115,9 @@ class AnguloService : Service(), SensorEventListener {
         val stop = PendingIntent.getService(this, 2, Intent(this, AnguloService::class.java).setAction(ACT_STOP), PendingIntent.FLAG_IMMUTABLE)
         val txt = when {
             active && until > 0 -> "Midiendo ${min(45, abs(angle).roundToInt())}° · se apaga en ${max(0L, (until - SystemClock.elapsedRealtime() + 999) / 1000)} s"
-            active -> "Midiendo ${min(45, abs(angle).roundToInt())}° · silba para parar"
+            active -> "Midiendo ${min(45, abs(angle).roundToInt())}° · silba o da 2 palmadas para parar"
             !micOk -> "Sin micrófono · usa «Poner a 0°»"
-            else -> "Escuchando · silba, baja y sube el volumen o usa el botón «Ángulo»"
+            else -> "Escuchando · silba o da 2 palmadas"
         }
         return Notification.Builder(this, CANAL)
             .setSmallIcon(R.drawable.ic_stat)
@@ -168,8 +168,7 @@ class AnguloService : Service(), SensorEventListener {
     }
     fun deactivate() {
         if (!active) return
-        active = false
-        beeper.end()
+        active = false   // fin de ciclo en silencio (solo una vibración corta)
         vibrate(longArrayOf(0, 200))
         quietUntil = SystemClock.elapsedRealtime() + 3000
         refreshNoti(); AnguloTile.refresh(this)
@@ -247,6 +246,7 @@ class AnguloService : Service(), SensorEventListener {
             if (r.state != AudioRecord.STATE_INITIALIZED) { micOk = false; r.release(); return@Thread }
             micOk = true
             val det = Detector(sr) { onWhistle() }
+            det.clapListener = Detector.ClapListener { onWhistle() }   // dos palmadas o chasquidos = lo mismo que silbar
             detector = det
             val buf = ShortArray(960); val f = FloatArray(960)
             r.startRecording()
@@ -256,7 +256,7 @@ class AnguloService : Service(), SensorEventListener {
                 for (i in 0 until n) f[i] = buf[i] / 32768f
                 det.pause(SystemClock.elapsedRealtime() < beeper.busyUntil)
                 det.feed(f, n)
-                if (det.lastOk) hearing = SystemClock.elapsedRealtime()
+                if (det.lastOk || det.lastClap) hearing = SystemClock.elapsedRealtime()
             }
             try { r.stop() } catch (_: Exception) {}
             r.release()

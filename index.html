@@ -76,7 +76,7 @@ canvas{display:block;width:100%;flex:1;min-height:0}
 /* Detector de silbido: busca un tono casi puro (sin armónicos) entre 600 y 3500 Hz que dure ~1 s
    y cambie de nota (una melodía). El motor, la voz y casi toda la música tienen armónicos o no son tonos. */
 function WhistleDetector(ctx,stream,o){
-  const P=Object.assign({lo:600,hi:3500,ratio:17,harm:11,sub:6,minDb:-80,winMs:1500,need:0.5,spread:1.10,run:900},o||{});
+  const P=Object.assign({lo:550,hi:3800,ratio:14,harm:9,sub:5,minDb:-85,winMs:800,need:0.5,spread:1.05,run:500},o||{});let waitQ=false;
   const src=ctx.createMediaStreamSource(stream),an=ctx.createAnalyser();
   an.fftSize=4096;an.smoothingTimeConstant=0.15;src.connect(an);
   const N=an.frequencyBinCount,db=new Float32Array(N),hz=ctx.sampleRate/an.fftSize;
@@ -98,6 +98,7 @@ function WhistleDetector(ctx,stream,o){
     hist.push({t,ok,f});while(hist.length&&hist[0].t<t-P.winMs)hist.shift();
     api.onFrame(ok,{f,ratio,h2,sub,db:db[p]});
     if(paused)return;
+    if(waitQ){if(hist.some(x=>x.ok&&x.t>t-600))return;waitQ=false}
     const span=hist.length?t-hist[0].t:0,good=hist.filter(x=>x.ok);
     if(span<P.winMs*0.9||good.length<hist.length*P.need)return;
     // continuo: un tramo de al menos P.run ms sin cortes (se perdonan dos fotogramas sueltos); un «ding» se apaga antes
@@ -106,7 +107,7 @@ function WhistleDetector(ctx,stream,o){
     // tiene que cambiar de nota: una alarma o un pitido del coche se quedan en la misma
     const fs=good.map(x=>x.f).sort((x,y)=>x-y),lo10=fs[Math.floor(fs.length*.1)],hi90=fs[Math.floor(fs.length*.9)];
     if(hi90/lo10<P.spread)return;
-    hist.length=0;api.onWhistle(t);
+    hist.length=0;waitQ=true;api.onWhistle(t);
   }
   timer=setInterval(frame,40);
   return api;
@@ -137,12 +138,12 @@ function checkAlerts(a){if(!active)return;const v=Math.abs(a);
 /* ---------- medir / parar ---------- */
 function activate(why){zero();active=true;activeAt=performance.now();until=0;
   $('app').classList.remove('idle');if(navigator.vibrate)navigator.vibrate(60);tick();window.__ang.triggers.push({t:performance.now(),why})}
-function deactivate(){active=false;$('app').classList.add('idle');quietUntil=performance.now()+3000;if(audio){const t=audio.currentTime+0.02;tone(784,t,0.18,0.3);tone(523,t+0.16,0.35,0.3)}}
+function deactivate(){active=false;$('app').classList.add('idle');quietUntil=performance.now()+3000}   // fin de ciclo en silencio
 setInterval(()=>{if(!started||window.AndroidApp&&AndroidApp.estado)return;const t=performance.now();
   if(active&&until&&t>until)deactivate();
   if(det)det.pause(t<busyUntil);   // no escucha mientras suenan sus propios pitidos
   const st=$('status');st.classList.toggle('on',active);
-  $('stTxt').textContent=active?(until?'Midiendo · se apaga en '+Math.ceil((until-t)/1000)+' s':'Midiendo · silba para parar'):det?'Silba para empezar':'Sin micrófono · usa el botón'},200);
+  $('stTxt').textContent=active?(until?'Midiendo · se apaga en '+Math.ceil((until-t)/1000)+' s':'Midiendo · silba o da 2 palmadas para parar'):det?'Silba para empezar':'Sin micrófono · usa el botón'},200);
 
 /* ---------- giro del coche (orientación del teléfono) ---------- */
 let refYaw=null,lastYaw=null,unwrapped=0,axis=null;
@@ -197,7 +198,7 @@ const NATIVE=!!(window.AndroidApp&&AndroidApp.estado);
 let nat={};
 function natStart(){AndroidApp.iniciar();started=true;$('ov').hidden=true;$('status').hidden=false}
 if(NATIVE){
-  $('ovTxt').textContent='Coloca el teléfono en el soporte y toca aquí. Funciona aunque uses Waze o apagues la pantalla: para empezar, silba un trozo de una canción, baja y sube el volumen, o toca el botón «Ángulo» de los ajustes rápidos (desliza desde arriba). Se apaga sola 15 s después del aviso de 25°, o antes si repites el gesto.';
+  $('ovTxt').textContent='Coloca el teléfono en el soporte y toca aquí. Funciona aunque uses Waze o apagues la pantalla: para empezar, silba un trozo de una canción o da dos palmadas (o dos chasquidos de dedos). Se apaga sola 15 s después del aviso de 25°, o antes si repites el gesto.';
   try{nat=JSON.parse(AndroidApp.estado())}catch(e){}
   if(nat.running)natStart();
   setInterval(()=>{if(!started)return;try{nat=JSON.parse(AndroidApp.estado())}catch(e){return}
@@ -205,7 +206,7 @@ if(NATIVE){
     active=nat.active;angle=nat.angle;
     $('status').classList.toggle('on',active);$('dot').classList.toggle('hear',!!nat.hear);
     if(nat.vol===0&&!natStart.volWarn){natStart.volWarn=1;toast('El volumen multimedia está a cero: súbelo para oír los avisos',5000)}else if(nat.vol>0)natStart.volWarn=0;
-    $('stTxt').textContent=!nat.running?'Iniciando…':active?(nat.left>=0?'Midiendo · se apaga en '+nat.left+' s':'Midiendo · silba para parar'):nat.mic?'Silba para empezar':'Sin micrófono · usa el botón'},100);
+    $('stTxt').textContent=!nat.running?'Iniciando…':active?(nat.left>=0?'Midiendo · se apaga en '+nat.left+' s':'Midiendo · silba o da 2 palmadas para parar'):nat.mic?'Silba o da 2 palmadas para empezar':'Sin micrófono · usa el botón'},100);
 }
 $('ov').addEventListener('click',()=>{if(!started)NATIVE?natStart():start()});
 $('reset').addEventListener('click',()=>{
