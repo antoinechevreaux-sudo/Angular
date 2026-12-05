@@ -84,6 +84,16 @@ class MainActivity : Activity() {
         WebView.setWebContentsDebuggingEnabled(true)
         if (savedInstanceState == null) web.loadUrl(pre + "index.html") else web.restoreState(savedInstanceState)
         if (FULL) inmersivo()
+        if (intent?.getBooleanExtra("activar", false) == true) activarDesdeBoton()
+    }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); if (intent.getBooleanExtra("activar", false)) activarDesdeBoton() }
+    private fun activarDesdeBoton() {
+        if (AnguloService.running) { AnguloService.instance?.activate(); return }
+        pedirPermisosYArrancar()
+        val h = android.os.Handler(mainLooper)
+        h.postDelayed(object : Runnable { var n = 0; override fun run() {
+            if (AnguloService.running && AnguloService.instance != null) AnguloService.instance?.activate() else if (++n < 20) h.postDelayed(this, 300)
+        } }, 300)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

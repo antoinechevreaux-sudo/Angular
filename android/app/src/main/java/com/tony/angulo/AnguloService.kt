@@ -17,13 +17,15 @@ import kotlin.math.*
 /* Servicio en primer plano: sigue funcionando con Waze delante o con la pantalla apagada.
    - Micrófono: espera un silbido (Detector.java).
    - Sensor de rotación: mide el giro del coche desde el momento del silbido.
-   - Avisa a 25° y 45°; suena al empezar y al terminar; se para solo al minuto. */
+   - Avisa a 25° y 45°; suena al empezar y al terminar.
+   - Ciclo: sin límite de tiempo hasta pasar los 25°; desde ese aviso, 15 s más y se apaga solo.
+   - Se enciende con un silbido, con el botón «Ángulo» de los ajustes rápidos o bajando y subiendo el volumen. */
 class AnguloService : Service(), SensorEventListener {
     companion object {
         const val CANAL = "angulo"
         const val ACT_RESET = "com.tony.angulo.RESET"
         const val ACT_STOP = "com.tony.angulo.STOP"
-        const val ACTIVE_MS = 60_000L
+        const val AFTER25_MS = 15_000L   // tras el aviso de 25°, el ciclo dura 15 s más
         @Volatile var running = false
         @Volatile var active = false
         @Volatile var angle = 0.0
@@ -34,7 +36,7 @@ class AnguloService : Service(), SensorEventListener {
         @Volatile var vol = -1
         var instance: AnguloService? = null
         fun estadoJson(): String {
-            val left = if (active) max(0L, (until - SystemClock.elapsedRealtime() + 999) / 1000) else 0
+            val left = if (active && until > 0) max(0L, (until - SystemClock.elapsedRealtime() + 999) / 1000) else -1
             val hear = SystemClock.elapsedRealtime() - hearing < 300
             return """{"running":$running,"active":$active,"angle":${"%.2f".format(java.util.Locale.US, angle.coerceIn(-45.0, 45.0))},"left":$left,"hear":$hear,"mic":$micOk,"sensor":$sensorOk,"vol":$vol}"""
         }
@@ -88,6 +90,7 @@ class AnguloService : Service(), SensorEventListener {
         sensorOk = s != null
         if (s != null) sm.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME)
         startAudio()
+        startVolume()
         beeper.ready()   // un «tin» al arrancar: si no se oye, el volumen multimedia está bajo
         tick()
         return START_STICKY
@@ -96,6 +99,7 @@ class AnguloService : Service(), SensorEventListener {
     override fun onDestroy() {
         running = false; active = false
         stopAudio = true
+        try { volRx?.let { unregisterReceiver(it) } } catch (_: Exception) {}
         sm.unregisterListener(this)
         main.removeCallbacksAndMessages(null)
         try { wake?.release() } catch (_: Exception) {}
@@ -110,9 +114,10 @@ class AnguloService : Service(), SensorEventListener {
         val reset = PendingIntent.getService(this, 1, Intent(this, AnguloService::class.java).setAction(ACT_RESET), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 2, Intent(this, AnguloService::class.java).setAction(ACT_STOP), PendingIntent.FLAG_IMMUTABLE)
         val txt = when {
-            active -> "Midiendo ${min(45, abs(angle).roundToInt())}° · ${max(0L, (until - SystemClock.elapsedRealtime() + 999) / 1000)} s · silba para parar"
+            active && until > 0 -> "Midiendo ${min(45, abs(angle).roundToInt())}° · se apaga en ${max(0L, (until - SystemClock.elapsedRealtime() + 999) / 1000)} s"
+            active -> "Midiendo ${min(45, abs(angle).roundToInt())}° · silba para parar"
             !micOk -> "Sin micrófono · usa «Poner a 0°»"
-            else -> "Escuchando · silba para empezar"
+            else -> "Escuchando · silba, baja y sube el volumen o usa el botón «Ángulo»"
         }
         return Notification.Builder(this, CANAL)
             .setSmallIcon(R.drawable.ic_stat)
@@ -136,7 +141,7 @@ class AnguloService : Service(), SensorEventListener {
 
     private fun tick() {
         if (!running) return
-        if (active && SystemClock.elapsedRealtime() > until) deactivate()
+        if (active && until > 0 && SystemClock.elapsedRealtime() > until) deactivate()
         vol = try { val am = getSystemService(AudioManager::class.java); am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) } catch (_: Exception) { -1 }
         refreshNoti()
         main.postDelayed({ tick() }, 500)
@@ -155,19 +160,23 @@ class AnguloService : Service(), SensorEventListener {
     }
     fun activate() {
         main.post {
-            zero(); active = true; activeAt = SystemClock.elapsedRealtime(); until = activeAt + ACTIVE_MS
+            zero(); active = true; activeAt = SystemClock.elapsedRealtime(); until = 0L
             vibrate(longArrayOf(0, 80, 60, 80))
             beeper.start()
-            refreshNoti()
+            refreshNoti(); AnguloTile.refresh(this)
         }
     }
-    private fun deactivate() {
+    fun deactivate() {
+        if (!active) return
         active = false
         beeper.end()
         vibrate(longArrayOf(0, 200))
         quietUntil = SystemClock.elapsedRealtime() + 3000
-        refreshNoti()
+        refreshNoti(); AnguloTile.refresh(this)
     }
+    /** botón rápido o gesto de volumen: si está midiendo, para; si no, empieza un ciclo */
+    fun toggle() { main.post { if (active) deactivate() else if (SystemClock.elapsedRealtime() > quietUntil - 2500) activate() } }
+
     private fun zero() { axis = 0; lastYaw = null; refYaw = null; unwrapped = 0.0; angle = 0.0; armed[0] = true; armed[1] = true }
 
     private fun vibrate(p: LongArray) {
@@ -192,9 +201,36 @@ class AnguloService : Service(), SensorEventListener {
         val a = abs(angle)
         val lv = intArrayOf(25, 45)
         for (i in 0..1) {
-            if (armed[i] && a >= lv[i]) { armed[i] = false; beeper.alert(lv[i]); vibrate(if (i == 0) longArrayOf(0, 120) else longArrayOf(0, 120, 80, 120)) }
+            if (armed[i] && a >= lv[i]) { armed[i] = false; beeper.alert(lv[i]); if (i == 0 && until == 0L) until = SystemClock.elapsedRealtime() + AFTER25_MS; vibrate(if (i == 0) longArrayOf(0, 120) else longArrayOf(0, 120, 80, 120)) }
             else if (!armed[i] && a < lv[i] - 3) armed[i] = true
         }
+    }
+
+    // ---------- volumen: bajar y subir (o subir y bajar) en menos de 1,5 s = activar / parar ----------
+    private var volRx: android.content.BroadcastReceiver? = null
+    private var volDir = 0; private var volT = 0L; private var volLast = 0L; private var volFixing = false
+    private fun startVolume() {
+        val rx = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                if (volFixing) return
+                val now = SystemClock.elapsedRealtime()
+                val v = i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
+                val pv = i.getIntExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", -1)
+                if (v < 0 || pv < 0 || v == pv) return
+                val d = if (v > pv) 1 else -1
+                if (now - volLast < 120 && d == volDir) return   // la misma pulsación avisa por varios canales
+                volLast = now
+                if (volDir != 0 && d == -volDir && now - volT < 1500) {
+                    volDir = 0; volT = 0
+                    toggle()
+                } else { volDir = d; volT = now }
+            }
+        }
+        val f = android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(rx, f, Context.RECEIVER_EXPORTED) else registerReceiver(rx, f)
+            volRx = rx
+        } catch (_: Exception) {}
     }
 
     // ---------- micrófono ----------
