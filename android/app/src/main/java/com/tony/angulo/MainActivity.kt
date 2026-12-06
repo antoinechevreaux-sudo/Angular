@@ -19,6 +19,7 @@ import androidx.webkit.WebViewFeature
    Se sirve desde https://appassets.androidplatform.net para que Chrome permita los sensores. */
 class MainActivity : Activity() {
     private lateinit var web: WebView
+    private var prueba: Beeper? = null
     private var geoOrigin: String? = null
     private var geoCallback: GeolocationPermissions.Callback? = null
     private var micRequest: PermissionRequest? = null
@@ -153,6 +154,15 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (AnguloService.running) AnguloService.instance?.activate() else pedirPermisosYArrancar()
             }
+        }
+        @JavascriptInterface fun sonidos(): String = Beeper.NOMBRES.joinToString(",", "[", "]") { "\"" + it + "\"" }
+        @JavascriptInterface fun sonidoActual(): Int = Beeper.elegido(this@MainActivity)
+        @JavascriptInterface fun elegirSonido(i: Int) {
+            if (i < 0 || i >= Beeper.NOMBRES.size) return
+            Beeper.guardar(this@MainActivity, i)
+            val b = AnguloService.instance?.beeper
+            if (b != null) { b.usar(i); b.probar() }
+            else { val t = prueba ?: Beeper(this@MainActivity).also { prueba = it }; t.usar(i); t.probar() }
         }
         @JavascriptInterface fun detener() { runOnUiThread { stopService(Intent(this@MainActivity, AnguloService::class.java)) } }
 

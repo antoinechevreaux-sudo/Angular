@@ -47,7 +47,7 @@ class AnguloService : Service(), SensorEventListener {
     private var audioThread: Thread? = null
     @Volatile private var stopAudio = false
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var beeper: Beeper
+    lateinit var beeper: Beeper
     private lateinit var vib: Vibrator
 
     // giro
@@ -304,22 +304,43 @@ class Beeper(ctx: Context) {
         }
         return ShortArray(len) { (max(-1f, min(1f, out[it])) * 32000).toInt().toShort() }
     }
-    // aviso de notificación elegido por Tony (res/raw/aviso.pcm: 16 bits, 44,1 kHz, mono)
-    private val aviso: ShortArray = try {
-        val b = ctx.resources.openRawResource(R.raw.aviso).use { it.readBytes() }
+    // Sonidos elegidos por Tony (res/raw/sonidoN.pcm: 16 bits, 44,1 kHz, mono). 0 = «pops» sintéticos.
+    companion object {
+        val NOMBRES = arrayOf("Pops", "Notificación suave", "Mensaje", "Bip", "Notificación 10", "Notificación 18", "Notificación 7", "Intro", "Pop")
+        private val RAW = intArrayOf(0, R.raw.sonido1, R.raw.sonido2, R.raw.sonido3, R.raw.sonido4, R.raw.sonido5, R.raw.sonido6, R.raw.sonido7, R.raw.sonido8)
+        fun elegido(c: Context) = c.getSharedPreferences("ajustes", Context.MODE_PRIVATE).getInt("sonido", 1).coerceIn(0, NOMBRES.size - 1)
+        fun guardar(c: Context, i: Int) = c.getSharedPreferences("ajustes", Context.MODE_PRIVATE).edit().putInt("sonido", i).apply()
+    }
+    private val appCtx = ctx.applicationContext
+    private fun cargar(i: Int): ShortArray? = try {
+        val b = appCtx.resources.openRawResource(RAW[i]).use { it.readBytes() }
         val bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         ShortArray(bb.remaining()).also { bb.get(it) }
-    } catch (_: Exception) { pops(doubleArrayOf(620.0, 0.0, 0.7)) }
+    } catch (_: Exception) { null }
     private fun scaled(x: ShortArray, g: Double) = ShortArray(x.size) { (x[it] * g).toInt().toShort() }
     private fun twice(x: ShortArray, gapS: Double): ShortArray {
         val off = (gapS * sr).toInt(); val out = FloatArray(off + x.size)
         for (i in x.indices) { out[i] += x[i].toFloat(); out[off + i] += x[i].toFloat() }
         return ShortArray(out.size) { max(-32000f, min(32000f, out[it])).toInt().toShort() }
     }
-    private val sStart = scaled(aviso, 0.45)        // empieza: el aviso, más bajo
     private val sEnd = pops(doubleArrayOf(520.0, 0.0, 0.4))
-    private val s25 = aviso                         // 25°: el aviso una vez
-    private val s45 = twice(aviso, 0.45)            // 45°: el aviso dos veces seguidas
+    @Volatile private var sStart = ShortArray(0); @Volatile private var s25 = ShortArray(0); @Volatile private var s45 = ShortArray(0)
+    var sonido = -1; private set
+    fun usar(i: Int) {
+        if (i == sonido) return
+        val x = if (i > 0) cargar(i) else null
+        if (x == null) {   // «pops»: 1 al empezar, 2 a 25°, 3 a 45°
+            sStart = pops(doubleArrayOf(620.0, 0.0, 0.6))
+            s25 = pops(doubleArrayOf(620.0, 0.0, 0.7), doubleArrayOf(780.0, 0.17, 0.7))
+            s45 = pops(doubleArrayOf(780.0, 0.0, 0.7), doubleArrayOf(780.0, 0.14, 0.7), doubleArrayOf(980.0, 0.28, 0.7))
+        } else {           // el sonido: más bajo al empezar, 1 vez a 25°, 2 veces a 45°
+            val dur = x.size.toDouble() / sr
+            sStart = scaled(x, 0.45); s25 = x; s45 = twice(x, max(0.25, min(0.7, dur * 0.8)))
+        }
+        sonido = i
+    }
+    init { usar(elegido(ctx)) }
+    fun probar() = play(s25)
 
     @Volatile var busyUntil = 0L
     private fun play(pcm: ShortArray): Boolean {
