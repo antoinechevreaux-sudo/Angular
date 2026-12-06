@@ -304,10 +304,22 @@ class Beeper(ctx: Context) {
         }
         return ShortArray(len) { (max(-1f, min(1f, out[it])) * 32000).toInt().toShort() }
     }
-    private val sStart = pops(doubleArrayOf(620.0, 0.0, 0.6))                                                  // 1 pop: empieza
+    // aviso de notificación elegido por Tony (res/raw/aviso.pcm: 16 bits, 44,1 kHz, mono)
+    private val aviso: ShortArray = try {
+        val b = ctx.resources.openRawResource(R.raw.aviso).use { it.readBytes() }
+        val bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        ShortArray(bb.remaining()).also { bb.get(it) }
+    } catch (_: Exception) { pops(doubleArrayOf(620.0, 0.0, 0.7)) }
+    private fun scaled(x: ShortArray, g: Double) = ShortArray(x.size) { (x[it] * g).toInt().toShort() }
+    private fun twice(x: ShortArray, gapS: Double): ShortArray {
+        val off = (gapS * sr).toInt(); val out = FloatArray(off + x.size)
+        for (i in x.indices) { out[i] += x[i].toFloat(); out[off + i] += x[i].toFloat() }
+        return ShortArray(out.size) { max(-32000f, min(32000f, out[it])).toInt().toShort() }
+    }
+    private val sStart = scaled(aviso, 0.45)        // empieza: el aviso, más bajo
     private val sEnd = pops(doubleArrayOf(520.0, 0.0, 0.4))
-    private val s25 = pops(doubleArrayOf(620.0, 0.0, 0.7), doubleArrayOf(780.0, 0.17, 0.7))                    // 2 pops: 25°
-    private val s45 = pops(doubleArrayOf(780.0, 0.0, 0.7), doubleArrayOf(780.0, 0.14, 0.7), doubleArrayOf(980.0, 0.28, 0.7))   // 3 pops: 45°
+    private val s25 = aviso                         // 25°: el aviso una vez
+    private val s45 = twice(aviso, 0.45)            // 45°: el aviso dos veces seguidas
 
     @Volatile var busyUntil = 0L
     private fun play(pcm: ShortArray): Boolean {
