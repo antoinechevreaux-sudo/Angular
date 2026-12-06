@@ -287,10 +287,27 @@ class Beeper(ctx: Context) {
         }
         return ShortArray(len) { (max(-1f, min(1f, out[it])) * 32000).toInt().toShort() }
     }
-    private val sStart = tones(doubleArrayOf(523.25, 0.0, 0.18, 0.5), doubleArrayOf(659.25, 0.14, 0.18, 0.5), doubleArrayOf(783.99, 0.28, 0.3, 0.5))
-    private val sEnd = tones(doubleArrayOf(783.99, 0.0, 0.18, 0.45), doubleArrayOf(523.25, 0.16, 0.35, 0.45))
-    private val s25 = tones(doubleArrayOf(784.0, 0.0, 0.45, 0.6), doubleArrayOf(1046.5, 0.15, 0.6, 0.55))
-    private val s45 = tones(doubleArrayOf(1046.5, 0.0, 0.3, 0.6), doubleArrayOf(1318.5, 0.12, 0.3, 0.55), doubleArrayOf(1568.0, 0.24, 0.7, 0.55))
+    /* Avisos estilo «mensaje recibido»: «pops» cortos y suaves (tono que sube rápido y se apaga en ~0,1 s).
+       p = [frecuencia inicial, inicio s, volumen] */
+    private fun pops(vararg p: DoubleArray): ShortArray {
+        val len = ((p.maxOf { it[1] } + 0.25) * sr).toInt()
+        val out = FloatArray(len)
+        for (x in p) {
+            val s0 = (x[1] * sr).toInt(); val n = (0.16 * sr).toInt(); var ph = 0.0
+            for (i in 0 until n) {
+                val tt = i.toDouble() / sr
+                val f = x[0] * (1.0 + 0.9 * (1 - exp(-tt / 0.012)))      // «blup»: sube casi una octava muy rápido
+                ph += 2 * PI * f / sr
+                val env = min(1.0, tt / 0.004) * exp(-tt / 0.045)
+                out[s0 + i] += (x[2] * env * (sin(ph) + 0.18 * sin(2 * ph))).toFloat()
+            }
+        }
+        return ShortArray(len) { (max(-1f, min(1f, out[it])) * 32000).toInt().toShort() }
+    }
+    private val sStart = pops(doubleArrayOf(620.0, 0.0, 0.6))                                                  // 1 pop: empieza
+    private val sEnd = pops(doubleArrayOf(520.0, 0.0, 0.4))
+    private val s25 = pops(doubleArrayOf(620.0, 0.0, 0.7), doubleArrayOf(780.0, 0.17, 0.7))                    // 2 pops: 25°
+    private val s45 = pops(doubleArrayOf(780.0, 0.0, 0.7), doubleArrayOf(780.0, 0.14, 0.7), doubleArrayOf(980.0, 0.28, 0.7))   // 3 pops: 45°
 
     @Volatile var busyUntil = 0L
     private fun play(pcm: ShortArray): Boolean {
@@ -309,7 +326,7 @@ class Beeper(ctx: Context) {
             am.abandonAudioFocusRequest(focus)
         } catch (_: Exception) {}
     }
-    private val sReady = tones(doubleArrayOf(659.25, 0.0, 0.2, 0.45))
+    private val sReady = pops(doubleArrayOf(560.0, 0.0, 0.35))
     fun ready() = play(sReady)
     fun start() = play(sStart)
     fun end() = play(sEnd)

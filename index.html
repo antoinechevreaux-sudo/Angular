@@ -129,8 +129,12 @@ function tone(f,t0,dur,vol){busyUntil=Math.max(busyUntil,performance.now()+(t0-a
   g.gain.setValueAtTime(0.0001,t0);g.gain.exponentialRampToValueAtTime(vol,t0+0.015);g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
   o.connect(g).connect(audio.destination);o.start(t0);o.stop(t0+dur+0.05)}
 function chime(l){if(!audio)return;if(audio.state==='suspended')audio.resume();const t=audio.currentTime+0.02;
-  if(l===LV1){tone(784,t,0.45,0.35);tone(1046.5,t+0.15,0.6,0.3)}else{tone(1046.5,t,0.3,0.4);tone(1318.5,t+0.12,0.3,0.35);tone(1568,t+0.24,0.7,0.35)}}
-function tick(){if(!audio)return;const t=audio.currentTime+0.02;tone(330,t,0.12,0.12)}   // aviso discreto de «empiezo a medir»
+  if(l===LV1){pop(620,t,.5);pop(780,t+.17,.5)}else{pop(780,t,.5);pop(780,t+.14,.5);pop(980,t+.28,.5)}}
+// «pop» estilo mensaje recibido: tono que sube casi una octava muy rápido y se apaga en ~0,1 s
+function pop(f,t0,vol){busyUntil=Math.max(busyUntil,performance.now()+(t0-audio.currentTime+.16)*1000+600);const o=audio.createOscillator(),g=audio.createGain();o.type='sine';
+  o.frequency.setValueAtTime(f,t0);o.frequency.setTargetAtTime(f*1.9,t0,0.012);g.gain.setValueAtTime(0.0001,t0);g.gain.exponentialRampToValueAtTime(vol,t0+0.004);g.gain.setTargetAtTime(0.0001,t0+0.004,0.045);
+  o.connect(g).connect(audio.destination);o.start(t0);o.stop(t0+0.2)}
+function tick(){if(!audio)return;const t=audio.currentTime+0.02;pop(620,t,.4)}   // 1 pop: empiezo a medir   // aviso discreto de «empiezo a medir»
 function alertAt(l){chime(l);if(navigator.vibrate)navigator.vibrate(l===LV1?120:[120,80,120])}
 function checkAlerts(a){if(!active)return;const v=Math.abs(a);
   [LV1,LV2].forEach(l=>{if(armed[l]&&v>=l){armed[l]=false;alertAt(l);if(l===LV1&&!until)until=performance.now()+AFTER25_MS}else if(!armed[l]&&v<l-HYST)armed[l]=true})}
