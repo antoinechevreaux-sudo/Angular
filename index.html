@@ -78,6 +78,7 @@ canvas{display:block;width:100%;flex:1;min-height:0}
     </div>
     <button type="button" class="reset" id="reset">Poner a 0°</button>
     <button type="button" class="snd" id="sndBtn">Sonido: <b id="sndName">–</b></button>
+    <button type="button" class="snd" id="recBtn" hidden>No se activó: guardar lo que oyó (30 s)</button>
   </div>
 </div>
 <div class="overlay" id="ov"><b>Toca para empezar</b><span id="ovTxt">Coloca el teléfono en el soporte. Cuando vayas a aparcar, silba un trozo de una canción: la app se pone a 0° y mide; se apaga sola 15 s después del aviso de 25° (silbar mientras mide no la apaga).</span><button type="button" class="install" id="install" hidden>Instalar como app</button></div>
@@ -293,6 +294,7 @@ requestAnimationFrame(draw);
         try{if(!audio)audio=new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume()}catch(_){}
         if(i===0)chime(LV1);else{loadAviso();setTimeout(()=>chime(LV1),250)}}};
     $('sndList').appendChild(b)});
+  if(window.AndroidApp&&AndroidApp.guardarAudio){$('recBtn').hidden=false;$('recBtn').onclick=e=>{e.stopPropagation();toast(AndroidApp.guardarAudio(),4000)}}
   $('sndBtn').onclick=e=>{e.stopPropagation();$('sheet').hidden=false};
   $('sndOk').onclick=e=>{e.stopPropagation();$('sheet').hidden=true};
   $('sheet').onclick=e=>{if(e.target.id==='sheet')$('sheet').hidden=true};

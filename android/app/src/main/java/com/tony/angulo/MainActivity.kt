@@ -164,6 +164,7 @@ class MainActivity : Activity() {
             if (b != null) { b.usar(i); b.probar() }
             else { val t = prueba ?: Beeper(this@MainActivity).also { prueba = it }; t.usar(i); t.probar() }
         }
+        @JavascriptInterface fun guardarAudio(): String = AnguloService.instance?.guardarAudio() ?: "La app no está escuchando"
         @JavascriptInterface fun detener() { runOnUiThread { stopService(Intent(this@MainActivity, AnguloService::class.java)) } }
 
         @JavascriptInterface
