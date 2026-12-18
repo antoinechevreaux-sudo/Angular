@@ -29,7 +29,6 @@ class AnguloService : Service(), SensorEventListener {
         const val AFTER25_MS = 15_000L   // tras el aviso de 25°, el ciclo dura 15 s más
         const val NO25_MS = 90_000L      // si en 90 s no se pasa de 25°, el ciclo termina igual
         // últimos 30 s de micrófono, para guardarlos y analizar por qué no se activó
-        val ring = ShortArray(48000 * 30); @Volatile var ringPos = 0; @Volatile var ringFull = false
         @Volatile var running = false
         @Volatile var active = false
         @Volatile var angle = 0.0
@@ -38,13 +37,12 @@ class AnguloService : Service(), SensorEventListener {
         @Volatile var micOk = false
         @Volatile var sensorOk = false
         @Volatile var vol = -1
-        @Volatile var pista = "di «OK vamos»"
-        @Volatile var vozEstado = ""
+        @Volatile var pista = "silba o carraspea"
         var instance: AnguloService? = null
         fun estadoJson(): String {
             val left = if (active && until > 0) max(0L, (until - SystemClock.elapsedRealtime() + 999) / 1000) else -1
             val hear = SystemClock.elapsedRealtime() - hearing < 300
-            return """{"running":$running,"active":$active,"angle":${"%.2f".format(java.util.Locale.US, angle.coerceIn(-45.0, 45.0))},"left":$left,"hear":$hear,"mic":$micOk,"sensor":$sensorOk,"vol":$vol,"pista":"${pista}","voz":"${vozEstado.replace("\"", "'")}"}"""
+            return """{"running":$running,"active":$active,"angle":${"%.2f".format(java.util.Locale.US, angle.coerceIn(-45.0, 45.0))},"left":$left,"hear":$hear,"mic":$micOk,"sensor":$sensorOk,"vol":$vol,"pista":"${pista}"}"""
         }
     }
 
@@ -54,7 +52,6 @@ class AnguloService : Service(), SensorEventListener {
     @Volatile private var stopAudio = false
     private val main = Handler(Looper.getMainLooper())
     lateinit var beeper: Beeper
-    private val frase by lazy { FraseOk(this) { onWhistle() } }
     private lateinit var vib: Vibrator
 
     // giro
@@ -105,7 +102,6 @@ class AnguloService : Service(), SensorEventListener {
     override fun onDestroy() {
         running = false; active = false
         stopAudio = true
-        frase.cerrar()
         try { volRx?.let { unregisterReceiver(it) } } catch (_: Exception) {}
         sm.unregisterListener(this)
         main.removeCallbacksAndMessages(null)
@@ -124,7 +120,6 @@ class AnguloService : Service(), SensorEventListener {
             active && until > 0 -> "Midiendo ${min(45, abs(angle).roundToInt())}° · se apaga en ${max(0L, (until - SystemClock.elapsedRealtime() + 999) / 1000)} s"
             active -> "Midiendo ${min(45, abs(angle).roundToInt())}° · se apaga sola 15 s después de los 25°"
             !micOk -> "Sin micrófono · usa «Poner a 0°»"
-            vozEstado.startsWith("descargando") -> "Preparando «OK vamos» (${vozEstado.removePrefix("descargando ")})"
             else -> "Escuchando · $pista"
         }
         return Notification.Builder(this, CANAL)
@@ -153,7 +148,6 @@ class AnguloService : Service(), SensorEventListener {
         if (active && until == 0L && SystemClock.elapsedRealtime() - activeAt > NO25_MS) deactivate()   // no llegó a 25°: no se queda encendida
         vol = try { val am = getSystemService(AudioManager::class.java); am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) } catch (_: Exception) { -1 }
         pista = Activacion.pista(this)
-        if (Activacion.voz(this)) { frase.preparar(); vozEstado = frase.estado } else vozEstado = ""
         refreshNoti()
         main.postDelayed({ tick() }, 500)
     }
@@ -243,32 +237,6 @@ class AnguloService : Service(), SensorEventListener {
         } catch (_: Exception) {}
     }
 
-    // ---------- guardar los últimos 30 s del micrófono (WAV en Descargas) ----------
-    fun guardarAudio(): String {
-        val n = if (ringFull) ring.size else ringPos
-        if (n < 48000) return "Aún no hay audio suficiente"
-        val pcm = ShortArray(n); val p0 = if (ringFull) ringPos else 0
-        for (i in 0 until n) pcm[i] = ring[(p0 + i) % ring.size]
-        val bb = java.nio.ByteBuffer.allocate(44 + n * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-        bb.put("RIFF".toByteArray()).putInt(36 + n * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
-          .putInt(48000).putInt(96000).putShort(2).putShort(16).put("data".toByteArray()).putInt(n * 2)
-        for (v in pcm) bb.putShort(v)
-        val name = "angulo-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()) + ".wav"
-        return try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val cv = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name); put(android.provider.MediaStore.Downloads.MIME_TYPE, "audio/wav")
-                }
-                val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: return "No se pudo guardar"
-                contentResolver.openOutputStream(uri)?.use { it.write(bb.array()) }
-            } else {
-                val d = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-                java.io.File(d, name).writeBytes(bb.array())
-            }
-            "Guardado en Descargas: $name"
-        } catch (e: Exception) { "No se pudo guardar: ${e.message}" }
-    }
-
     // ---------- micrófono ----------
     private fun startAudio() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { micOk = false; return }
@@ -289,23 +257,18 @@ class AnguloService : Service(), SensorEventListener {
                 micOk = true
                 try { r.startRecording() } catch (_: Exception) { r.release(); Thread.sleep(2000); continue }
                 var lastSound = SystemClock.elapsedRealtime()
-                var vozOn = true; var silbOn = false; var carrOn = false; var prefsT = 0L
+                var silbOn = true; var carrOn = true; var prefsT = 0L
                 while (!stopAudio) {
                     val n = r.read(buf, 0, buf.size)
                     val now = SystemClock.elapsedRealtime()
-                    if (now - prefsT > 1000) { prefsT = now; vozOn = Activacion.voz(this); silbOn = Activacion.silbido(this); carrOn = Activacion.carraspeo(this) }
+                    if (now - prefsT > 1000) { prefsT = now; silbOn = Activacion.silbido(this); carrOn = Activacion.carraspeo(this) }
                     if (n <= 0) { if (now - lastSound > 3000) break; Thread.sleep(20); continue }
                     var any = false
                     for (i in 0 until n) { f[i] = buf[i] / 32768f; if (buf[i].toInt() != 0) any = true }
-                    // guardar en el anillo de 30 s
-                    var p = ringPos
-                    for (i in 0 until n) { ring[p] = buf[i]; p++; if (p == ring.size) { p = 0; ringFull = true } }
-                    ringPos = p
                     if (any) lastSound = now else if (now - lastSound > 3000) break   // 3 s de ceros: otra app nos quitó el micro
                     det.pause(now < beeper.busyUntil)
                     det.feed(f, n)
-                    if (vozOn && now >= beeper.busyUntil) frase.feed48k(buf, n)   // «OK vamos»
-                    if ((det.lastOk && silbOn) || (det.lastThroat && carrOn) || (vozOn && now - frase.oyendo < 300)) hearing = now
+                    if ((det.lastOk && silbOn) || (det.lastThroat && carrOn)) hearing = now
                 }
                 try { r.stop() } catch (_: Exception) {}
                 r.release()

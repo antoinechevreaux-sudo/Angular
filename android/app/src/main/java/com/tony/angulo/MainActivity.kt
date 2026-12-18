@@ -165,8 +165,7 @@ class MainActivity : Activity() {
             else { val t = prueba ?: Beeper(this@MainActivity).also { prueba = it }; t.usar(i); t.probar() }
         }
         @JavascriptInterface fun activaciones(): String = Activacion.json(this@MainActivity)
-        @JavascriptInterface fun ponerActivacion(nombre: String, on: Boolean) { if (nombre in setOf("voz", "silbido", "carraspeo")) Activacion.poner(this@MainActivity, nombre, on) }
-        @JavascriptInterface fun guardarAudio(): String = AnguloService.instance?.guardarAudio() ?: "La app no está escuchando"
+        @JavascriptInterface fun ponerActivacion(nombre: String, on: Boolean) { if (nombre in setOf("silbido", "carraspeo")) Activacion.poner(this@MainActivity, nombre, on) }
         @JavascriptInterface fun detener() { runOnUiThread { stopService(Intent(this@MainActivity, AnguloService::class.java)) } }
 
         @JavascriptInterface
