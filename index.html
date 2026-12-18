@@ -77,6 +77,7 @@ canvas{display:block;width:100%;flex:1;min-height:0}
       <span class="lbl" style="left:77.8%">25</span><span class="lbl" style="left:97%">45</span>
     </div>
     <button type="button" class="reset" id="reset">Poner a 0°</button>
+    <button type="button" class="snd" id="actBtn" hidden>Se activa con: <b id="actName">–</b></button>
     <button type="button" class="snd" id="sndBtn">Sonido: <b id="sndName">–</b></button>
     <button type="button" class="snd" id="recBtn" hidden>No se activó: guardar lo que oyó (30 s)</button>
   </div>
@@ -84,6 +85,7 @@ canvas{display:block;width:100%;flex:1;min-height:0}
 <div class="overlay" id="ov"><b>Toca para empezar</b><span id="ovTxt">Coloca el teléfono en el soporte. Cuando vayas a aparcar, silba un trozo de una canción: la app se pone a 0° y mide; se apaga sola 15 s después del aviso de 25° (silbar mientras mide no la apaga).</span><button type="button" class="install" id="install" hidden>Instalar como app</button></div>
 <div class="status" id="status" hidden><i class="dot" id="dot"></i><span id="stTxt">Silba para empezar</span></div>
 <div class="msg" id="msg"></div>
+<div class="sheet" id="actSheet" hidden><div class="sheetBox"><b>Se activa con</b><div id="actList"></div><button type="button" class="reset" id="actOk">Listo</button></div></div>
 <div class="sheet" id="sheet" hidden><div class="sheetBox"><b>Elige el sonido</b><div id="sndList"></div><button type="button" class="reset" id="sndOk">Listo</button></div></div>
 
 <script>
@@ -221,7 +223,7 @@ const NATIVE=!!(window.AndroidApp&&AndroidApp.estado);
 let nat={};
 function natStart(){AndroidApp.iniciar();started=true;$('ov').hidden=true;$('status').hidden=false}
 if(NATIVE){
-  $('ovTxt').textContent='Coloca el teléfono en el soporte y toca aquí. Funciona aunque uses Waze o apagues la pantalla: para empezar, silba un trozo de una canción o carraspea («ejem-ejem», 3 o 4 veces). Se apaga sola 15 s después del aviso de 25°, Silbar o carraspear mientras mide no la apaga.';
+  $('ovTxt').textContent='Coloca el teléfono en el soporte y toca aquí. Funciona aunque uses Waze o apagues la pantalla: para empezar, di «OK vamos» (o silba o carraspea, si lo eliges abajo). Se apaga sola 15 s después del aviso de 25°.';
   try{nat=JSON.parse(AndroidApp.estado())}catch(e){}
   if(nat.running)natStart();
   setInterval(()=>{if(!started)return;try{nat=JSON.parse(AndroidApp.estado())}catch(e){return}
@@ -229,7 +231,7 @@ if(NATIVE){
     active=nat.active;angle=nat.angle;
     $('status').classList.toggle('on',active);$('dot').classList.toggle('hear',!!nat.hear);
     if(nat.vol===0&&!natStart.volWarn){natStart.volWarn=1;toast('El volumen multimedia está a cero: súbelo para oír los avisos',5000)}else if(nat.vol>0)natStart.volWarn=0;
-    $('stTxt').textContent=!nat.running?'Iniciando…':active?(nat.left>=0?'Midiendo · se apaga en '+nat.left+' s':'Midiendo · se apaga sola 15 s después de los 25°'):nat.mic?'Silba o carraspea para empezar':'Sin micrófono · usa el botón'},100);
+    $('stTxt').textContent=!nat.running?'Iniciando…':active?(nat.left>=0?'Midiendo · se apaga en '+nat.left+' s':'Midiendo · se apaga sola 15 s después de los 25°'):!nat.mic?'Sin micrófono · usa el botón':/^descargando/.test(nat.voz||'')?'Preparando «OK vamos» '+nat.voz.replace('descargando ','')+' (solo la 1.ª vez)':/^error/.test(nat.voz||'')?'«OK vamos» no disponible · revisa internet':(nat.pista?nat.pista.charAt(0).toUpperCase()+nat.pista.slice(1):'Di «OK vamos»')+' para empezar'},100);
 }
 $('ov').addEventListener('click',()=>{if(!started)NATIVE?natStart():start()});
 $('reset').addEventListener('click',()=>{
@@ -294,6 +296,19 @@ requestAnimationFrame(draw);
         try{if(!audio)audio=new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume()}catch(_){}
         if(i===0)chime(LV1);else{loadAviso();setTimeout(()=>chime(LV1),250)}}};
     $('sndList').appendChild(b)});
+  // ---------- con qué se activa (solo en la app de Android) ----------
+  if(window.AndroidApp&&AndroidApp.activaciones){
+    const OPC=[['voz','«OK vamos»'],['silbido','Silbido'],['carraspeo','Carraspeo («ejem-ejem»)']];
+    let act={};try{act=JSON.parse(AndroidApp.activaciones())}catch(_){}
+    const showA=()=>{const on=OPC.filter(o=>act[o[0]]).map(o=>o[1].replace(/ \(.*\)/,''));$('actName').textContent=on.length?on.join(' · '):'solo el botón';
+      [...$('actList').children].forEach((b,i)=>b.classList.toggle('on',!!act[OPC[i][0]]))};
+    OPC.forEach(([k,n])=>{const b=document.createElement('button');b.type='button';b.className='opt';b.textContent=n;
+      b.onclick=e=>{e.stopPropagation();act[k]=!act[k];AndroidApp.ponerActivacion(k,act[k]);showA()};$('actList').appendChild(b)});
+    $('actBtn').hidden=false;showA();
+    $('actBtn').onclick=e=>{e.stopPropagation();$('actSheet').hidden=false};
+    $('actOk').onclick=e=>{e.stopPropagation();$('actSheet').hidden=true};
+    $('actSheet').onclick=e=>{if(e.target.id==='actSheet')$('actSheet').hidden=true};
+  }
   if(window.AndroidApp&&AndroidApp.guardarAudio){$('recBtn').hidden=false;$('recBtn').onclick=e=>{e.stopPropagation();toast(AndroidApp.guardarAudio(),4000)}}
   $('sndBtn').onclick=e=>{e.stopPropagation();$('sheet').hidden=false};
   $('sndOk').onclick=e=>{e.stopPropagation();$('sheet').hidden=true};
